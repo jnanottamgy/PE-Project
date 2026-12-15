@@ -769,17 +769,27 @@ async function listModels(mode,key){
   return [];
 }
 function fillModelList(ids){let dl=$('modelList');if(!dl){dl=document.createElement('datalist');dl.id='modelList';document.body.appendChild(dl);$('model').setAttribute('list','modelList')}dl.innerHTML=ids.map(i=>`<option value="${i}">`).join('')}
+const UNAVAILABLE=/does not exist|not found|no longer available|decommission|not supported|unknown model|invalid model/i;
+const PAID=/paying customers|paid plan|subscribe|top up|wallet|insufficient (balance|credit|quota)|billing|payment required|requires a paid/i;
 async function liveAgent(doc,ask,spot){
   try{return await liveAgentOnce(doc,ask,spot)}
   catch(e){
-    if(!/does not exist|not found|no longer available|decommission|not supported|unknown model|invalid model/i.test(e.message))throw e;
-    const mode=$('mode').value,old=$('model').value;
-    log(`Model "${old}" is not available. Looking up models for this key…`,'warn');
-    const ids=await listModels(mode,$('key').value.trim());
+    if(!UNAVAILABLE.test(e.message)&&!PAID.test(e.message))throw e;
+    const mode=$('mode').value,old=$('model').value,paid=PAID.test(e.message);
+    log(paid?`Model "${old}" needs a paid plan on this account. Looking for one you can use…`:`Model "${old}" is not available. Looking up models for this key…`,'warn');
+    let ids=await listModels(mode,$('key').value.trim());
     if(!ids.length)throw e;
-    fillModelList(ids);$('model').value=ids[0];
-    log(`Switched to "${ids[0]}"`,'ok');
-    return await liveAgentOnce(doc,ask,spot);
+    fillModelList(ids);
+    // Prefer models marked free; skip the one that just failed. Try up to 6.
+    ids=ids.filter(i=>i!==old);
+    ids.sort((a,b)=>(/free/i.test(b)-/free/i.test(a))||(/max|prime|pro|ultra/i.test(a)-/max|prime|pro|ultra/i.test(b)));
+    let last=e;
+    for(const id of ids.slice(0,6)){
+      $('model').value=id;log(`Trying "${id}"`);
+      try{const r=await liveAgentOnce(doc,ask,spot);log(`Switched to "${id}"`,'ok');return r}
+      catch(err){last=err;if(!UNAVAILABLE.test(err.message)&&!PAID.test(err.message))throw err;log(`"${id}" is not usable with this key`,'warn')}
+    }
+    throw new Error(PAID.test(last.message)?'Every model tried needs a paid plan on this xKiro account. Top up the account, or pick a free model from the Model list.':last.message);
   }
 }
 $('key').addEventListener('change',async()=>{const m=$('mode').value,k=$('key').value.trim();if(!k||m==='sim'||m==='claude'||(m==='custom'&&!baseUrl()))return;try{fillModelList(await listModels(m,k))}catch{}});
